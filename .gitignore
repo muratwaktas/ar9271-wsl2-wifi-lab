@@ -1,0 +1,33 @@
+# Compiled C binaries
+beacon/super_beacon
+*.o
+*.out
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Runtime configs, logs, captures, and handshakes
+lab_ap/runtime/
+radar/handshakes/
+*.log
+*.leases
+*.pcap
+*.pcapng
+*.cap
+*.kismet
+*.kismet-journal
+hostapd.conf
+dnsmasq.conf
+
+# Environment & editor files
+.env
+.env.*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+*.bak
