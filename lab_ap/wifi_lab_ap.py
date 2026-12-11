@@ -49,7 +49,7 @@ def load_oui():
 
 def get_vendor(mac, hostname="*", ip=None, dhcp_vclasses=None, active_info=None):
     ua_model, domains = (None, [])
-    if traffic_inspector and ip and ip != "Atanıyor...":
+    if traffic_inspector and ip and ip != "Assigning...":
         ua_model, domains = traffic_inspector.get_client_hints(ip)
     vclass = (dhcp_vclasses or {}).get(mac.lower())
     return identify_device(
@@ -71,7 +71,7 @@ def find_uplink():
     return uplink if uplink else "eth3"
 
 def cleanup(*args):
-    console.print("\n[bold yellow]kapatılıyor, kaynaklar temizleniyor...[/bold yellow]")
+    console.print("\n[bold yellow]Shutting down, cleaning up resources...[/bold yellow]")
     global active_proc_hostapd, active_proc_dnsmasq, traffic_inspector, active_discovery
     if active_discovery:
         active_discovery.stop()
@@ -93,7 +93,7 @@ def cleanup(*args):
     run_cmd("pkill -9 -f hostapd")
     run_cmd("pkill -9 -f dnsmasq")
 
-    # IPTables temizliği
+    # IPTables cleanup
     global uplink_interface
     if uplink_interface:
         run_cmd(f"iptables -t nat -D POSTROUTING -o {uplink_interface} -j MASQUERADE 2>/dev/null")
@@ -104,11 +104,11 @@ def cleanup(*args):
         run_cmd("iptables -D INPUT -i wlan0 -p udp --dport 5353 -j ACCEPT 2>/dev/null")
         run_cmd("iptables -D INPUT -i wlan0 -p udp --dport 1900 -j ACCEPT 2>/dev/null")
 
-    # wlan0 temizliği
+    # wlan0 cleanup
     run_cmd("ip link set wlan0 down 2>/dev/null")
     run_cmd("ip addr flush dev wlan0 2>/dev/null")
     run_cmd("ip link set wlan0 up 2>/dev/null")
-    console.print("[bold green]Temizlik tamamlandı. Güvenle çıkıldı.[/bold green]")
+    console.print("[bold green]Cleanup complete. Exited safely.[/bold green]")
     sys.exit(0)
 
 signal.signal(signal.SIGINT, cleanup)
@@ -116,13 +116,13 @@ signal.signal(signal.SIGTERM, cleanup)
 
 def setup_networking(ssid, channel, password):
     global uplink_interface
-    console.print("[cyan][*] Çekirdek kripto modülleri kontrol ediliyor (CCM, CMAC, ARC4)...[/cyan]")
+    console.print("[cyan][*] Checking kernel crypto modules (CCM, CMAC, ARC4)...[/cyan]")
     run_cmd("modprobe ccm cmac arc4 2>/dev/null")
 
-    console.print("[cyan][*] Çakışan eski servisler sonlandırılıyor...[/cyan]")
+    console.print("[cyan][*] Terminating conflicting existing services...[/cyan]")
     run_cmd("pkill -9 -f hostapd ; pkill -9 -f dnsmasq")
 
-    console.print("[cyan][*] wlan0 arayüzü yapılandırılıyor (192.168.50.1/24)...[/cyan]")
+    console.print("[cyan][*] Configuring wlan0 interface (192.168.50.1/24)...[/cyan]")
     run_cmd("ip link set wlan0 down")
     run_cmd("iw dev wlan0 set type managed")
     run_cmd("ip addr flush dev wlan0")
@@ -130,12 +130,12 @@ def setup_networking(ssid, channel, password):
     run_cmd("ip link set wlan0 up")
 
     uplink_interface = find_uplink()
-    console.print(f"[cyan][*] İnternet çıkış arayüzü tespit edildi: [bold green]{uplink_interface}[/bold green][/cyan]")
+    console.print(f"[cyan][*] Detected internet uplink interface: [bold green]{uplink_interface}[/bold green][/cyan]")
     run_cmd("sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1")
     run_cmd("sysctl -w net.ipv4.conf.all.rp_filter=0 >/dev/null 2>&1")
     run_cmd("sysctl -w net.ipv4.conf.wlan0.rp_filter=0 >/dev/null 2>&1")
 
-    # IPTables kuralları
+    # IPTables rules
     run_cmd(f"iptables -t nat -A POSTROUTING -o {uplink_interface} -j MASQUERADE")
     run_cmd(f"iptables -A FORWARD -i wlan0 -o {uplink_interface} -j ACCEPT")
     run_cmd(f"iptables -A FORWARD -i {uplink_interface} -o wlan0 -m state --state RELATED,ESTABLISHED -j ACCEPT")
@@ -144,7 +144,7 @@ def setup_networking(ssid, channel, password):
     run_cmd("iptables -I INPUT -i wlan0 -p udp --dport 5353 -j ACCEPT")
     run_cmd("iptables -I INPUT -i wlan0 -p udp --dport 1900 -j ACCEPT")
 
-    # hostapd.conf hazırla
+    # Prepare hostapd.conf
     if password and password.lower() != "none":
         sec_block = f"""wpa=2
 wpa_passphrase={password}
@@ -170,7 +170,7 @@ ignore_broadcast_ssid=0
     with open(HOSTAPD_CONF, "w") as f:
         f.write(hostapd_content.strip() + "\n")
 
-    # dnsmasq.conf dinamik oluştur (çakışmaları engellemek için except-interface=lo şart)
+    # Dynamically generate dnsmasq.conf (except-interface=lo is required to avoid conflicts)
     dnsmasq_content = f"""interface=wlan0
 except-interface=lo
 bind-interfaces
@@ -187,7 +187,7 @@ dhcp-leasefile={DNSMASQ_LEASES}
     with open(DNSMASQ_CONF, "w") as f:
         f.write(dnsmasq_content.strip() + "\n")
 
-    # dnsmasq log ve lease dosyalarını sıfırla
+    # Reset dnsmasq log and lease files
     for p in [HOSTAPD_LOG, DNSMASQ_LOG, DNSMASQ_LEASES, SITES_LOG, HTTP_LOG, DISCOVERY_LOG]:
         if os.path.exists(p):
             try:
@@ -199,7 +199,7 @@ dhcp-leasefile={DNSMASQ_LEASES}
 
 def start_services():
     global active_proc_hostapd, active_proc_dnsmasq, traffic_inspector, active_discovery
-    console.print("[cyan][*] DHCP ve DNS sunucusu (dnsmasq) başlatılıyor...[/cyan]")
+    console.print("[cyan][*] Starting DHCP and DNS server (dnsmasq)...[/cyan]")
     f_dns = open(DNSMASQ_LOG, "w")
     active_proc_dnsmasq = subprocess.Popen(
         ["dnsmasq", "-C", DNSMASQ_CONF, "-d", "--log-queries=extra"],
@@ -207,7 +207,7 @@ def start_services():
         stderr=subprocess.STDOUT
     )
 
-    console.print("[cyan][*] Wi-Fi Erişim Noktası (hostapd) başlatılıyor...[/cyan]")
+    console.print("[cyan][*] Starting Wi-Fi Access Point (hostapd)...[/cyan]")
     f_host = open(HOSTAPD_LOG, "w")
     active_proc_hostapd = subprocess.Popen(
         ["hostapd", HOSTAPD_CONF],
@@ -216,20 +216,20 @@ def start_services():
     )
     time.sleep(2)
 
-    # Süreçleri denetle (erken çökme kontrolü)
+    # Check processes (early crash check)
     if active_proc_dnsmasq.poll() is not None:
-        console.print("[bold red]HATA: dnsmasq başlatılamadı! Log:[/bold red]")
+        console.print("[bold red]ERROR: Failed to start dnsmasq! Log:[/bold red]")
         with open(DNSMASQ_LOG, "r") as f:
             console.print(f.read())
         cleanup()
 
     if active_proc_hostapd.poll() is not None:
-        console.print("[bold red]HATA: hostapd başlatılamadı! Log:[/bold red]")
+        console.print("[bold red]ERROR: Failed to start hostapd! Log:[/bold red]")
         with open(HOSTAPD_LOG, "r") as f:
             console.print(f.read())
         cleanup()
 
-    console.print("[cyan][*] Pasif TLS SNI / QUIC / HTTP trafik analizörü başlatılıyor...[/cyan]")
+    console.print("[cyan][*] Starting passive TLS SNI / QUIC / HTTP traffic analyzer...[/cyan]")
     traffic_inspector = PassiveTrafficInspector(
         iface="wlan0",
         subnet_prefix="192.168.50.",
@@ -239,7 +239,7 @@ def start_services():
     )
     traffic_inspector.start()
 
-    console.print("[cyan][*] Aktif mDNS / SSDP / Yerel Port Keşif Motoru başlatılıyor...[/cyan]")
+    console.print("[cyan][*] Starting Active mDNS / SSDP / Local Port Discovery Engine...[/cyan]")
     active_discovery = ActiveDiscoveryManager(
         gateway_ip="192.168.50.1",
         subnet_prefix="192.168.50.",
@@ -270,10 +270,10 @@ def get_stations():
             m = re.search(r"Station\s+([0-9a-fA-F:]{17})", line)
             if m:
                 current_mac = m.group(1).lower()
-                ip, hostname = leases.get(current_mac, ("Atanıyor...", "Bilinmiyor"))
+                ip, hostname = leases.get(current_mac, ("Assigning...", "Unknown"))
                 if ip.startswith("192.168.50."):
                     active_ips.append(ip)
-                ainfo = active_discovery.get_client_info(ip) if (active_discovery and ip != "Atanıyor...") else None
+                ainfo = active_discovery.get_client_info(ip) if (active_discovery and ip != "Assigning...") else None
                 stations[current_mac] = {
                     "signal": "- dBm",
                     "rtt": (ainfo or {}).get("rtt") or "-",
@@ -325,12 +325,12 @@ def parse_logs():
                     l = l.strip()
                     if "AP-STA-CONNECTED" in l:
                         mac = l.split("AP-STA-CONNECTED")[1].strip()
-                        events.append((datetime.now().strftime("%H:%M:%S"), "[green]BAĞLANDI[/green]", f"{mac} ağa katıldı"))
+                        events.append((datetime.now().strftime("%H:%M:%S"), "[green]CONNECTED[/green]", f"{mac} joined the network"))
                     elif "AP-STA-DISCONNECTED" in l:
                         mac = l.split("AP-STA-DISCONNECTED")[1].strip()
-                        events.append((datetime.now().strftime("%H:%M:%S"), "[red]AYRILDI[/red]", f"{mac} ağdan ayrıldı"))
+                        events.append((datetime.now().strftime("%H:%M:%S"), "[red]DISCONNECTED[/red]", f"{mac} left the network"))
                     elif "pairwise key handshake completed" in l:
-                        events.append((datetime.now().strftime("%H:%M:%S"), "[cyan]WPA2 EL SIKIŞMASI[/cyan]", "4-Way Handshake başarıyla doğrulandı"))
+                        events.append((datetime.now().strftime("%H:%M:%S"), "[cyan]WPA2 HANDSHAKE[/cyan]", "4-Way Handshake verified successfully"))
         except Exception:
             pass
 
@@ -343,13 +343,13 @@ def parse_logs():
                     if "DHCPACK" in l:
                         parts = l.split("DHCPACK(wlan0)")[1].strip().split()
                         if len(parts) >= 2:
-                            events.append((datetime.now().strftime("%H:%M:%S"), "[bold green]DHCP IP ATANDI[/bold green]", f"{parts[1]} -> IP: {parts[0]} ({parts[2] if len(parts)>2 else ''})"))
+                            events.append((datetime.now().strftime("%H:%M:%S"), "[bold green]DHCP IP ASSIGNED[/bold green]", f"{parts[1]} -> IP: {parts[0]} ({parts[2] if len(parts)>2 else ''})"))
                     elif "query[" in l and " from " in l:
                         m = re.search(r"query\[\w+\]\s+([^\s]+)\s+from\s+([^\s]+)", l)
                         if m:
                             domain = m.group(1)
                             src_ip = m.group(2)
-                            events.append((datetime.now().strftime("%H:%M:%S"), "[magenta]DNS SORGUSU[/magenta]", f"{src_ip} -> [bold]{domain}[/bold]"))
+                            events.append((datetime.now().strftime("%H:%M:%S"), "[magenta]DNS QUERY[/magenta]", f"{src_ip} -> [bold]{domain}[/bold]"))
         except Exception:
             pass
 
@@ -372,30 +372,30 @@ def build_layout(ssid, channel, password, bssid):
         Layout(name="events", ratio=2),
     )
 
-    sec_str = f"WPA2-PSK (Şifre: [bold yellow]{password}[/bold yellow])" if password and password.lower() != "none" else "[red]AÇIK (Şifresiz)[/red]"
+    sec_str = f"WPA2-PSK (Pass: [bold yellow]{password}[/bold yellow])" if password and password.lower() != "none" else "[red]OPEN (No Password)[/red]"
     header_text = (
         f" [bold cyan]SSID:[/bold cyan] [bold white on blue] {ssid} [/bold white on blue]   "
-        f"[bold cyan]Kanal:[/bold cyan] [bold yellow]{channel}[/bold yellow]   "
+        f"[bold cyan]Channel:[/bold cyan] [bold yellow]{channel}[/bold yellow]   "
         f"[bold cyan]BSSID:[/bold cyan] [green]{bssid}[/green]   "
-        f"[bold cyan]Güvenlik:[/bold cyan] {sec_str}\n"
-        f" [bold cyan]Ağ Geçidi:[/bold cyan] [bold green]192.168.50.1/24[/bold green]   "
+        f"[bold cyan]Security:[/bold cyan] {sec_str}\n"
+        f" [bold cyan]Gateway:[/bold cyan] [bold green]192.168.50.1/24[/bold green]   "
         f"[bold cyan]NAT:[/bold cyan] [bold green]{uplink_interface}[/bold green]   "
-        f"[bold cyan]Keşif & İzleme:[/bold cyan] [bold green]SNI/QUIC + HTTP + mDNS/SSDP + Port[/bold green]"
+        f"[bold cyan]Discovery & Monitoring:[/bold cyan] [bold green]SNI/QUIC + HTTP + mDNS/SSDP + Port[/bold green]"
     )
-    layout["header"].update(Panel(header_text, title="[bold green]🛰️ WI-FI LABORATUVAR ERİŞİM NOKTASI[/bold green]", border_style="cyan"))
+    layout["header"].update(Panel(header_text, title="[bold green]🛰️ WI-FI LAB ACCESS POINT[/bold green]", border_style="cyan"))
 
     stations = get_stations()
     table = Table(expand=True, box=None)
-    table.add_column("MAC Adresi", style="yellow", width=18)
-    table.add_column("Atanan IP", style="cyan", width=14)
-    table.add_column("Cihaz Adı", style="green", width=16)
-    table.add_column("Marka / Model (Parmak İzi)", style="bright_cyan", ratio=2)
-    table.add_column("Sinyal", style="magenta", width=9)
+    table.add_column("MAC Address", style="yellow", width=18)
+    table.add_column("Assigned IP", style="cyan", width=14)
+    table.add_column("Hostname", style="green", width=16)
+    table.add_column("Brand / Model (Fingerprint)", style="bright_cyan", ratio=2)
+    table.add_column("Signal", style="magenta", width=9)
     table.add_column("Ping", style="green", width=8)
     table.add_column("RX / TX", style="blue", width=16)
 
     if not stations:
-        table.add_row("[dim]Henüz bağlı cihaz yok...[/dim]", "-", "-", "-", "-", "-", "-")
+        table.add_row("[dim]No devices connected yet...[/dim]", "-", "-", "-", "-", "-", "-")
     else:
         for mac, info in stations.items():
             rx_tx = f"{format_bytes(info['rx_bytes'])} / {format_bytes(info['tx_bytes'])}"
@@ -408,17 +408,17 @@ def build_layout(ssid, channel, password, bssid):
                 info["rtt"],
                 rx_tx,
             )
-    layout["stations"].update(Panel(table, title=f"[bold green]BAĞLI CİHAZLAR ({len(stations)})[/bold green]", border_style="green"))
+    layout["stations"].update(Panel(table, title=f"[bold green]CONNECTED DEVICES ({len(stations)})[/bold green]", border_style="green"))
 
-    # Aktif Keşif Paneli (mDNS / SSDP & Açık Yerel Portlar)
+    # Active Discovery Panel (mDNS / SSDP & Open Local Ports)
     disc_snap = active_discovery.get_all_snapshot() if active_discovery else {}
     disc_table = Table(expand=True, box=None)
-    disc_table.add_column("Cihaz IP", style="cyan", width=14)
-    disc_table.add_column("mDNS / SSDP / Servisler", style="green", ratio=1)
-    disc_table.add_column("Açık Yerel Portlar & Banner", style="yellow", ratio=1)
+    disc_table.add_column("Device IP", style="cyan", width=14)
+    disc_table.add_column("mDNS / SSDP / Services", style="green", ratio=1)
+    disc_table.add_column("Open Local Ports & Banner", style="yellow", ratio=1)
 
     if not disc_snap:
-        disc_table.add_row("[dim]-[/dim]", "[dim]mDNS/SSDP keşfi bekleniyor...[/dim]", "[dim]-[/dim]")
+        disc_table.add_row("[dim]-[/dim]", "[dim]Waiting for mDNS/SSDP discovery...[/dim]", "[dim]-[/dim]")
     else:
         for ip, dinfo in disc_snap.items():
             svc_parts = []
@@ -428,7 +428,7 @@ def build_layout(ssid, channel, password, bssid):
                 svc_parts.append(", ".join(dinfo["services"][:3]))
             if dinfo["ssdp_server"]:
                 svc_parts.append(f"SSDP:{dinfo['ssdp_server'][:22]}")
-            svc_str = " | ".join(svc_parts) if svc_parts else "[dim]Yanıt yok[/dim]"
+            svc_str = " | ".join(svc_parts) if svc_parts else "[dim]No response[/dim]"
 
             if dinfo["ports"]:
                 p_str = ", ".join(
@@ -436,26 +436,26 @@ def build_layout(ssid, channel, password, bssid):
                     for p, n, b in dinfo["ports"][:5]
                 )
             else:
-                p_str = "[dim]Açık port yok[/dim]"
+                p_str = "[dim]No open ports[/dim]"
             disc_table.add_row(ip, svc_str, p_str)
 
-    layout["discovery"].update(Panel(disc_table, title="[bold cyan]🔎 AKTİF KEŞİF (mDNS / SSDP & PORTLAR)[/bold cyan]", border_style="cyan"))
+    layout["discovery"].update(Panel(disc_table, title="[bold cyan]🔎 ACTIVE DISCOVERY (mDNS / SSDP & PORTS)[/bold cyan]", border_style="cyan"))
 
-    # Ziyaret edilen siteler (TLS SNI + QUIC + HTTP)
+    # Visited sites (TLS SNI + QUIC + HTTP)
     if traffic_inspector:
         sites, sniffer_events, http_captures = traffic_inspector.get_snapshot(limit=6)
     else:
         sites, sniffer_events, http_captures = ([], [], [])
 
     site_table = Table(expand=True, box=None)
-    site_table.add_column("Saat", style="dim", width=8)
+    site_table.add_column("Time", style="dim", width=8)
     site_table.add_column("IP", style="cyan", width=13)
-    site_table.add_column("Protokol", width=13)
+    site_table.add_column("Protocol", width=13)
     site_table.add_column("Site (SNI / Host)", style="bold white", ratio=2)
     site_table.add_column("Hits", justify="right", style="yellow", width=4)
 
     if not sites:
-        site_table.add_row("-", "[dim]Trafik bekleniyor...[/dim]", "-", "-", "-")
+        site_table.add_row("-", "[dim]Waiting for traffic...[/dim]", "-", "-", "-")
     else:
         for s in sites:
             site_table.add_row(
@@ -465,18 +465,18 @@ def build_layout(ssid, channel, password, bssid):
                 s["domain"],
                 str(s["hits"]),
             )
-    layout["sites"].update(Panel(site_table, title="[bold blue]🌐 SİTELER (TLS SNI / QUIC)[/bold blue]", border_style="blue"))
+    layout["sites"].update(Panel(site_table, title="[bold blue]🌐 SITES (TLS SNI / QUIC)[/bold blue]", border_style="blue"))
 
-    # Açık HTTP GET/POST parametre & gövde tablosu
+    # Cleartext HTTP GET/POST parameters & body table
     http_table = Table(expand=True, box=None)
-    http_table.add_column("Saat", style="dim", width=8)
+    http_table.add_column("Time", style="dim", width=8)
     http_table.add_column("IP", style="cyan", width=13)
-    http_table.add_column("Metot", style="bold yellow", width=5)
+    http_table.add_column("Method", style="bold yellow", width=5)
     http_table.add_column("URL", style="white", ratio=1)
-    http_table.add_column("Gönderilen Veri / Gövde", style="bright_red", ratio=1)
+    http_table.add_column("Payload / Body", style="bright_red", ratio=1)
 
     if not http_captures:
-        http_table.add_row("-", "[dim]Henüz şifresiz HTTP isteği yok...[/dim]", "-", "-", "-")
+        http_table.add_row("-", "[dim]No cleartext HTTP requests yet...[/dim]", "-", "-", "-")
     else:
         for h in http_captures:
             http_table.add_row(
@@ -486,36 +486,36 @@ def build_layout(ssid, channel, password, bssid):
                 f"{h['host']}{h['target']}",
                 h["body"],
             )
-    layout["http_clear"].update(Panel(http_table, title="[bold yellow]🔓 ŞİFRESİZ HTTP (GET / POST)[/bold yellow]", border_style="yellow"))
+    layout["http_clear"].update(Panel(http_table, title="[bold yellow]🔓 CLEARTEXT HTTP (GET / POST)[/bold yellow]", border_style="yellow"))
 
     events = parse_logs()
     combined_events = (events + sniffer_events)[-4:]
     event_table = Table(expand=True, box=None)
-    event_table.add_column("Saat", style="dim", width=8)
-    event_table.add_column("Olay", width=18)
-    event_table.add_column("Detay", style="white")
+    event_table.add_column("Time", style="dim", width=8)
+    event_table.add_column("Event", width=18)
+    event_table.add_column("Detail", style="white")
 
     if not combined_events:
-        event_table.add_row(datetime.now().strftime("%H:%M:%S"), "[dim]BEKLENİYOR[/dim]", f"{ssid} bekleniyor...")
+        event_table.add_row(datetime.now().strftime("%H:%M:%S"), "[dim]WAITING[/dim]", f"Waiting for {ssid}...")
     else:
         for t, ev_type, det in combined_events:
             event_table.add_row(t, ev_type, det)
 
-    layout["events"].update(Panel(event_table, title="[bold magenta]⚡ ETKİNLİK & DNS[/bold magenta]", border_style="magenta"))
+    layout["events"].update(Panel(event_table, title="[bold magenta]⚡ EVENTS & DNS[/bold magenta]", border_style="magenta"))
 
     return layout
 
 def main():
     if os.geteuid() != 0:
-        console.print("[bold red]HATA: Bu program 'sudo' yetkisi ile çalıştırılmalıdır![/bold red]")
+        console.print("[bold red]ERROR: This program must be run with 'sudo' privileges![/bold red]")
         sys.exit(1)
 
     ssid = sys.argv[1] if len(sys.argv) > 1 else "WiFi_Lab_AP"
     channel = sys.argv[2] if len(sys.argv) > 2 else "7"
-    password = sys.argv[3] if len(sys.argv) > 3 else "laboratuvar123"
+    password = sys.argv[3] if len(sys.argv) > 3 else "labpassword123"
 
-    console.print(f"[bold green]===  BAŞLATILIYOR ===[/bold green]")
-    console.print(f"SSID: [bold]{ssid}[/bold] | Kanal: [bold]{channel}[/bold] | Şifre: [bold]{password}[/bold]")
+    console.print(f"[bold green]=== STARTING ===[/bold green]")
+    console.print(f"SSID: [bold]{ssid}[/bold] | Channel: [bold]{channel}[/bold] | Passphrase: [bold]{password}[/bold]")
 
     load_oui()
     setup_networking(ssid, channel, password)
@@ -524,7 +524,7 @@ def main():
     res = run_cmd("cat /sys/class/net/wlan0/address")
     bssid = res.stdout.strip().upper()
 
-    console.print("[bold green]Tüm servisler hazır. Canlı arayüze geçiliyor...[/bold green]\n")
+    console.print("[bold green]All services ready. Switching to live dashboard...[/bold green]\n")
     time.sleep(1)
 
     with Live(build_layout(ssid, channel, password, bssid), refresh_per_second=2, screen=True) as live:

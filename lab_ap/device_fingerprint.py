@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Çok Katmanlı Cihaz Marka & Model Tespit Motoru (Device Fingerprinting)
-1. 3 Katmanlı IEEE OUI (36-bit MA-S, 28-bit MA-M, 24-bit MA-L, IAB)
-2. Rastgele MAC (U/L Biti) Koruması (Sahte MAC'lerde yanlış OUI eşleşmesini önler)
-3. DHCP Hostname & Option-60 Vendor Class Çözümleme
-4. HTTP User-Agent & Trafik Alan Adı (SNI/DNS) Parmak İzi
+Multi-Layer Device Brand & Model Fingerprinting Engine
+1. 3-Tier IEEE OUI (36-bit MA-S, 28-bit MA-M, 24-bit MA-L, IAB)
+2. Randomized MAC (U/L Bit) Protection (prevents false OUI matches on randomized MACs)
+3. DHCP Hostname & Option-60 Vendor Class Resolution
+4. HTTP User-Agent & Traffic Domain (SNI/DNS) Fingerprinting
 """
 
 import csv
@@ -21,7 +21,7 @@ LEGAL_SUFFIXES = (
     " Pte. Ltd.", " GmbH", " S.A.", " B.V.", " Co.",
 )
 
-# Yaygın alan adlarından pasif marka/OS tahmini
+# Passive brand/OS inference from common domains
 DOMAIN_BRAND_HINTS = (
     (("miui.com", "xiaomi.com", "xiaomi.net", "intl.xiaomi"), "Xiaomi / MIUI"),
     (("icloud.com", "apple.com", "mzstatic.com", "cdn-apple.com", "push.apple.com"), "Apple (iOS/macOS)"),
@@ -32,7 +32,7 @@ DOMAIN_BRAND_HINTS = (
     (("play.googleapis.com", "connectivitycheck.gstatic.com", "android.googleapis.com"), "Android"),
 )
 
-# Hostname desenlerinden Marka & Model tespiti
+# Brand & Model detection from hostname patterns
 HOSTNAME_PATTERNS = (
     (re.compile(r"^(POCO[-_ ].+)$", re.I), "Xiaomi", True),
     (re.compile(r"^(Redmi[-_ ].+)$", re.I), "Xiaomi", True),
@@ -67,12 +67,12 @@ def is_randomized_mac(mac):
 
 
 class OuiDatabase:
-    """MA-S (36-bit), MA-M (28-bit), IAB (36-bit) ve MA-L (24-bit) IEEE OUI veritabanı."""
+    """MA-S (36-bit), MA-M (28-bit), IAB (36-bit), and MA-L (24-bit) IEEE OUI database."""
 
     def __init__(self, ieee_dir=IEEE_DIR):
-        self.db_36 = {}  # 9 hex karakter
-        self.db_28 = {}  # 7 hex karakter
-        self.db_24 = {}  # 6 hex karakter
+        self.db_36 = {}  # 9 hex chars
+        self.db_28 = {}  # 7 hex chars
+        self.db_24 = {}  # 6 hex chars
         self._load_all(ieee_dir)
 
     def _load_csv(self, path, expected_len, target_dict):
@@ -81,7 +81,7 @@ class OuiDatabase:
         try:
             with open(path, "r", encoding="utf-8", errors="ignore", newline="") as f:
                 reader = csv.reader(f)
-                next(reader, None)  # başlık satırı
+                next(reader, None)  # header row
                 for row in reader:
                     if len(row) >= 3:
                         pfx = re.sub(r"[^0-9A-Fa-f]", "", row[1]).upper()
@@ -130,7 +130,7 @@ class OuiDatabase:
 
 
 def classify_hostname(hostname):
-    if not hostname or hostname in ("*", "?", "Bilinmiyor", "unknown"):
+    if not hostname or hostname.lower() in ("*", "?", "unknown"):
         return None, None
     h = hostname.strip()
     for pattern, brand, has_model in HOSTNAME_PATTERNS:
@@ -144,7 +144,7 @@ def classify_hostname(hostname):
 
 
 def parse_dhcp_fingerprints(dnsmasq_log_path):
-    """dnsmasq.log içinden MAC -> vendor_class (Option 60) bilgisini çıkarır."""
+    """Extracts MAC -> vendor_class (Option 60) mapping from dnsmasq.log."""
     mac_to_vclass = {}
     if not os.path.exists(dnsmasq_log_path):
         return mac_to_vclass
@@ -167,7 +167,7 @@ def parse_dhcp_fingerprints(dnsmasq_log_path):
 
 
 def parse_user_agent_model(ua_str):
-    """HTTP User-Agent başlığından işletim sistemi ve telefon modelini çıkarır."""
+    """Extracts OS and device model from HTTP User-Agent header."""
     if not ua_str:
         return None
     m_and = re.search(r"Android\s+([0-9.]+);\s*([^;)]+?)(?:\s+Build/|\))", ua_str)
@@ -198,7 +198,7 @@ def infer_brand_from_domains(domains):
                 scores[label] = scores.get(label, 0) + 1
     if not scores:
         return None
-    # Android tek başına genel olduğundan daha spesifik marka (Xiaomi/Samsung/Apple) varsa onu seç
+    # Since Android alone is generic, prefer a more specific brand (Xiaomi/Samsung/Apple) if present
     specific = {k: v for k, v in scores.items() if k != "Android"}
     if specific:
         return max(specific, key=specific.get)
@@ -206,7 +206,7 @@ def infer_brand_from_domains(domains):
 
 
 def _infer_from_active(active_info):
-    """mDNS, SSDP ve açık yerel portlardan cihaz marka/model/OS ipucu çıkarır."""
+    """Infers device brand/model/OS hint from mDNS, SSDP, and open local ports."""
     if not active_info:
         return None
     if active_info.get("model_hint"):
@@ -226,7 +226,7 @@ def _infer_from_active(active_info):
     if "windows" in banners or (3389 in ports and 445 in ports):
         return "Windows PC"
     if 5555 in ports or "android adb" in svcs:
-        return "Android (ADB Açık)"
+        return "Android (ADB Open)"
     if "google cast" in svcs:
         return "Google Cast / Android TV"
     if active_info.get("ssdp_server"):
@@ -240,8 +240,8 @@ def _infer_from_active(active_info):
 
 def identify_device(mac, hostname, oui_db, dhcp_vclass=None, ua_model=None, domains=None, active_info=None):
     """
-    Cihaz için en güvenilir Marka / Model bilgisini üretir.
-    Öncelik: Aktif Keşif (mDNS/UPnP/Port) > HTTP User-Agent > Hostname > IEEE OUI > Trafik/DHCP İpucu
+    Produces the most reliable Brand / Model label for a device.
+    Priority: Active Discovery (mDNS/UPnP/Port) > HTTP User-Agent > Hostname > IEEE OUI > Traffic/DHCP Hint
     """
     rand_mac = is_randomized_mac(mac)
     _, host_model = classify_hostname(hostname)
@@ -257,7 +257,7 @@ def identify_device(mac, hostname, oui_db, dhcp_vclass=None, ua_model=None, doma
         elif "msft" in vc:
             os_hint = "Windows"
 
-    # En açıklayıcı etiketi birleştir
+    # Combine the most descriptive label
     if active_model and host_model and active_model.lower() not in host_model.lower() and host_model.lower() not in active_model.lower():
         label = f"{host_model} ({active_model})"
     elif active_model:
@@ -273,13 +273,13 @@ def identify_device(mac, hostname, oui_db, dhcp_vclass=None, ua_model=None, doma
     elif dom_hint:
         label = f"{dom_hint}"
     elif os_hint:
-        label = f"{os_hint} Cihaz"
+        label = f"{os_hint} Device"
     else:
-        label = "Tanımlanamadı"
+        label = "Unknown"
 
     if os_hint and os_hint.lower() not in label.lower():
         label = f"{label} ({os_hint})"
 
     if rand_mac:
-        return f"{label} [Rastgele MAC]"
+        return f"{label} [Randomized MAC]"
     return label

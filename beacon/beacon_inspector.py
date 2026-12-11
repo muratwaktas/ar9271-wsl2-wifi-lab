@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-802.11 Beacon & RSN / Vendor Specific IE (Tag 221) Analizörü
-- Canlı arayüzden (monitor mod) veya .pcap dosyasından Beacon çerçevelerini çözer.
-- RSN (Tag 48) güvenlik profillerini (OPEN, WEP, WPA2, WPA3-SAE, PMF) analiz eder.
-- Tag 221 (Vendor Specific) içindeki özel verileri ve isteğe bağlı XOR mesajlarını okur.
+802.11 Beacon & RSN / Vendor Specific IE (Tag 221) Inspector
+- Decodes Beacon frames from a live interface (monitor mode) or a .pcap file.
+- Analyzes RSN (Tag 48) security profiles (OPEN, WEP, WPA2, WPA3-SAE, PMF).
+- Reads custom payloads and optional XOR-encrypted messages inside Tag 221 (Vendor Specific).
 """
 
 import argparse
@@ -49,21 +49,21 @@ def lookup_vendor(oui_db, mac):
     try:
         first_byte = int(mac.split(":")[0], 16)
         if first_byte & 0x02:
-            return "Lokal / Rastgele"
+            return "Local / Randomized"
     except Exception:
         pass
-    return "Bilinmeyen"
+    return "Unknown"
 
 
 def parse_rsn_ie(info_bytes):
-    """Tag 48 (RSN Information) verisini çözümler."""
+    """Parse Tag 48 (RSN Information) data."""
     if len(info_bytes) < 2:
         return "WPA2?", "-"
 
-    idx = 2  # version (2 byte)
+    idx = 2  # version (2 bytes)
     if len(info_bytes) < idx + 4:
-        return "RSN (Kısa)", "-"
-    idx += 4  # group cipher (4 byte)
+        return "RSN (Short)", "-"
+    idx += 4  # group cipher (4 bytes)
 
     if len(info_bytes) < idx + 2:
         return "RSN", "-"
@@ -90,15 +90,15 @@ def parse_rsn_ie(info_bytes):
                 akms.append(f"AKM-{akm_type}")
             idx += 4
 
-    pmf_str = "Yok"
+    pmf_str = "None"
     if len(info_bytes) >= idx + 2:
         caps = int.from_bytes(info_bytes[idx:idx + 2], "little")
         mfpr = bool(caps & 0x0040)
         mfpc = bool(caps & 0x0080)
         if mfpr:
-            pmf_str = "[bold green]Zorunlu[/bold green]"
+            pmf_str = "[bold green]Required[/bold green]"
         elif mfpc:
-            pmf_str = "[cyan]Destekli[/cyan]"
+            pmf_str = "[cyan]Capable[/cyan]"
 
     if "SAE" in akms and "PSK" in akms:
         sec = "[bold magenta]WPA2/WPA3 Mixed[/bold magenta]"
@@ -113,13 +113,13 @@ def parse_rsn_ie(info_bytes):
 
 
 def decode_vendor_payload(info_bytes, xor_key):
-    """Tag 221 (Vendor Specific) OUI + Type + Payload alanını çözümler."""
+    """Decode the Tag 221 (Vendor Specific) OUI + Type + Payload field."""
     if len(info_bytes) < 3:
         return "-", ""
     oui = ":".join(f"{b:02X}" for b in info_bytes[:3])
     rest = info_bytes[3:]
     if not rest:
-        return oui, "(boş)"
+        return oui, "(empty)"
 
     vtype = rest[0]
     if vtype in (0x01, 0x02) and len(rest) > 1:
@@ -134,7 +134,7 @@ def decode_vendor_payload(info_bytes, xor_key):
         decoded = bytes(b ^ key_bytes[i % len(key_bytes)] for i, b in enumerate(payload))
         prefix = "[XOR✓] "
     elif is_xor and not xor_key:
-        return oui, f"[XOR Şifreli - {len(payload)}B] {payload[:12].hex()}..."
+        return oui, f"[XOR Encrypted - {len(payload)}B] {payload[:12].hex()}..."
     else:
         decoded = payload
         prefix = ""
@@ -159,7 +159,7 @@ def inspect_packet(pkt, state, oui_db, target_oui, xor_key):
         if val is not None:
             rssi = f"{val} dBm"
 
-    ssid = "<Gizli SSID>"
+    ssid = "<Hidden SSID>"
     channel = "-"
     rsn_sec = None
     pmf = "-"
@@ -171,7 +171,7 @@ def inspect_packet(pkt, state, oui_db, target_oui, xor_key):
         info = bytes(elt.info)
         if eid == 0:
             raw_ssid = info.decode("utf-8", errors="replace")
-            ssid = raw_ssid if raw_ssid else "<Gizli SSID>"
+            ssid = raw_ssid if raw_ssid else "<Hidden SSID>"
         elif eid == 3 and len(info) >= 1:
             channel = str(info[0])
         elif eid == 48:
@@ -187,7 +187,7 @@ def inspect_packet(pkt, state, oui_db, target_oui, xor_key):
     elif privacy:
         sec_label = "[red]WEP / Legacy[/red]"
     else:
-        sec_label = "[dim white]OPEN (Açık)[/dim white]"
+        sec_label = "[dim white]OPEN[/dim white]"
 
     seq = (dot11.SC >> 4) if dot11.SC is not None else 0
 
@@ -208,11 +208,11 @@ def inspect_packet(pkt, state, oui_db, target_oui, xor_key):
 
 
 def build_table(state, source_label, filter_oui):
-    table = Table(expand=True, title=f"[bold cyan]802.11 Beacon & Tag 221 Analizörü ({source_label})[/bold cyan]")
+    table = Table(expand=True, title=f"[bold cyan]802.11 Beacon & Tag 221 Inspector ({source_label})[/bold cyan]")
     table.add_column("SSID", style="bold white", max_width=16)
-    table.add_column("BSSID / Üretici", style="yellow", max_width=22)
-    table.add_column("Kn", justify="center", width=3)
-    table.add_column("Güvenlik & PMF", max_width=22)
+    table.add_column("BSSID / Vendor", style="yellow", max_width=22)
+    table.add_column("Ch", justify="center", width=3)
+    table.add_column("Security & PMF", max_width=22)
     table.add_column("Tag 221 (Vendor Specific)", style="bright_green", ratio=2)
 
     rows = list(state.values())
@@ -220,7 +220,7 @@ def build_table(state, source_label, filter_oui):
         rows = [r for r in rows if r["tag221"]]
 
     if not rows:
-        table.add_row("[dim]Paket bekleniyor...[/dim]", "-", "-", "-", "-")
+        table.add_row("[dim]Waiting for packets...[/dim]", "-", "-", "-", "-")
         return table
 
     for r in rows[-30:]:
@@ -239,15 +239,15 @@ def build_table(state, source_label, filter_oui):
             v_str,
         )
 
-    return Panel(table, border_style="cyan", subtitle=f"Toplam AP: {len(state)} | Gösterilen: {len(rows)}")
+    return Panel(table, border_style="cyan", subtitle=f"Total APs: {len(state)} | Shown: {len(rows)}")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="802.11 RSN & Vendor Tag 221 Beacon Analizörü")
-    parser.add_argument("iface", nargs="?", default="wlan0", help="Monitor modundaki arayüz (varsayılan: wlan0)")
-    parser.add_argument("-r", "--pcap", help="Canlı dinleme yerine .pcap dosyasını analiz et")
-    parser.add_argument("-o", "--oui", help="Yalnızca belirli Tag 221 OUI filtrele (örn: AA:BB:CC)")
-    parser.add_argument("-k", "--key", help="Tag 221 XOR verisini çözmek için anahtar")
+    parser = argparse.ArgumentParser(description="802.11 RSN & Vendor Tag 221 Beacon Inspector")
+    parser.add_argument("iface", nargs="?", default="wlan0", help="Monitor mode interface (default: wlan0)")
+    parser.add_argument("-r", "--pcap", help="Analyze a .pcap file instead of live capture")
+    parser.add_argument("-o", "--oui", help="Filter only a specific Tag 221 OUI (e.g., AA:BB:CC)")
+    parser.add_argument("-k", "--key", help="Key to decrypt Tag 221 XOR payload")
     args = parser.parse_args()
 
     target_oui = args.oui.upper().replace("-", ":") if args.oui else None
@@ -256,7 +256,7 @@ def main():
 
     if args.pcap:
         if not os.path.exists(args.pcap):
-            console.print(f"[bold red]HATA: PCAP bulunamadı: {args.pcap}[/bold red]")
+            console.print(f"[bold red]ERROR: PCAP not found: {args.pcap}[/bold red]")
             sys.exit(1)
         pkts = rdpcap(args.pcap)
         for pkt in pkts:
@@ -265,7 +265,7 @@ def main():
         return
 
     if os.geteuid() != 0:
-        console.print("[bold red]HATA: Canlı dinleme için 'sudo' gereklidir (veya -r ile pcap okuyun).[/bold red]")
+        console.print("[bold red]ERROR: 'sudo' is required for live capture (or read a pcap with -r).[/bold red]")
         sys.exit(1)
 
     signal.signal(signal.SIGINT, lambda *_: stop_event.set())
@@ -281,9 +281,9 @@ def main():
     t = threading.Thread(target=sniffer_thread, daemon=True)
     t.start()
 
-    with Live(build_table(state, f"Canlı: {args.iface}", bool(target_oui)), refresh_per_second=2, screen=True) as live:
+    with Live(build_table(state, f"Live: {args.iface}", bool(target_oui)), refresh_per_second=2, screen=True) as live:
         while not stop_event.is_set():
-            live.update(build_table(state, f"Canlı: {args.iface}", bool(target_oui)))
+            live.update(build_table(state, f"Live: {args.iface}", bool(target_oui)))
             time.sleep(0.5)
 
 

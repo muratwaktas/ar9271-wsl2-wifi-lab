@@ -85,12 +85,12 @@ static uint64_t get_tsf_us(void) {
 
 static const char *sec_mode_name(sec_mode_t m) {
     switch (m) {
-        case SEC_OPEN:  return "OPEN (Sifresiz)";
+        case SEC_OPEN:  return "OPEN (Unencrypted)";
         case SEC_WEP:   return "WEP (Legacy Privacy)";
         case SEC_WPA2:  return "WPA2-PSK (AES-CCMP)";
-        case SEC_WPA3:  return "WPA3-SAE (PMF Zorunlu)";
+        case SEC_WPA3:  return "WPA3-SAE (PMF Required)";
         case SEC_MIXED: return "WPA2/WPA3 Transition";
-        default:        return "Bilinmeyen";
+        default:        return "Unknown";
     }
 }
 
@@ -366,25 +366,25 @@ static void write_pcap_pkt(FILE *fp, const unsigned char *pkt, int len) {
 }
 
 static void print_usage(const char *prog) {
-    printf("Kullanim:\n");
-    printf("  1) Gelismis Mod (Bayraklarla):\n");
-    printf("     sudo %s [secenekler]\n\n", prog);
-    printf("  Secenekler:\n");
-    printf("    -i, --interface <iface>   Kablosuz arayuz (varsayilan: wlan0)\n");
-    printf("    -c, --count <adet>        Ag sayisi 1..500 (varsayilan: 20)\n");
-    printf("    -p, --prefix <on_ek>      SSID isim oneki (varsayilan: LabNet)\n");
-    printf("    -f, --file <dosya.txt>    SSID isimlerini dosyadan oku (satir satir)\n");
-    printf("    -n, --channel <1..14>     Wi-Fi kanali (varsayilan: 11)\n");
-    printf("    -r, --rate <pps>          Saniyedeki paket hizi (varsayilan: 50)\n");
-    printf("    -s, --security <mod>      open | wep | wpa2 | wpa3 | mixed (varsayilan: wpa2)\n");
-    printf("    -b, --bssid <mod>         local | vendors (gercek uretici OUI'leri)\n");
-    printf("    -v, --vendor <mesaj>      Tag 221 (0xDD) icine gomulecek ozel veri\n");
-    printf("    -o, --oui <XX:YY:ZZ>      Tag 221 OUI adresi (varsayilan: AA:BB:CC)\n");
-    printf("    -k, --key <anahtar>       Tag 221 verisi icin XOR gizleme anahtari\n");
-    printf("    -w, --pcap <dosya.pcap>   Havaya basmak yerine .pcap dosyasina kaydet\n");
-    printf("    -h, --help                Bu yardim menusunu goster\n\n");
-    printf("  2) Klasik Hizli Mod (Geriye Uyumlu):\n");
-    printf("     sudo %s <iface> <adet> <on_ek> <kanal> <pps>\n", prog);
+    printf("Usage:\n");
+    printf("  1) Flag Mode:\n");
+    printf("     sudo %s [options]\n\n", prog);
+    printf("  Options:\n");
+    printf("    -i, --interface <iface>   Wireless interface (default: wlan0)\n");
+    printf("    -c, --count <num>         Number of networks 1..500 (default: 20)\n");
+    printf("    -p, --prefix <prefix>     SSID prefix (default: LabNet)\n");
+    printf("    -f, --file <file.txt>     Read SSIDs line-by-line from file\n");
+    printf("    -n, --channel <1..14>     Wi-Fi channel (default: 11)\n");
+    printf("    -r, --rate <pps>          Target transmit rate in pkt/s (default: 50)\n");
+    printf("    -s, --security <mode>     open | wep | wpa2 | wpa3 | mixed (default: wpa2)\n");
+    printf("    -b, --bssid <mode>        local | vendors (realistic vendor OUIs)\n");
+    printf("    -v, --vendor <msg>        Custom payload for Vendor Tag 221 (0xDD)\n");
+    printf("    -o, --oui <XX:YY:ZZ>      Vendor Tag 221 OUI (default: AA:BB:CC)\n");
+    printf("    -k, --key <key>           Optional XOR masking key for Tag 221 payload\n");
+    printf("    -w, --pcap <file.pcap>    Write frames to .pcap file instead of transmitting\n");
+    printf("    -h, --help                Show this help message\n\n");
+    printf("  2) Positional Mode (Backward Compatible):\n");
+    printf("     sudo %s <iface> <count> <prefix> <channel> <pps>\n", prog);
 }
 
 int main(int argc, char *argv[]) {
@@ -406,7 +406,7 @@ int main(int argc, char *argv[]) {
     };
 
     if (argc > 1 && argv[1][0] != '-') {
-        // Klasik pozisyonel arguman destegi
+        // Positional argument support
         cfg.iface = argv[1];
         if (argc >= 3) cfg.count = atoi(argv[2]);
         if (argc >= 4) cfg.prefix = argv[3];
@@ -443,7 +443,7 @@ int main(int argc, char *argv[]) {
                 case 'r': cfg.target_pps = atoi(optarg); break;
                 case 's':
                     if (parse_sec_mode(optarg, &cfg.sec_mode) < 0) {
-                        fprintf(stderr, "[-] Gecersiz guvenlik modu: %s (open|wep|wpa2|wpa3|mixed)\n", optarg);
+                        fprintf(stderr, "[-] Invalid security mode: %s (open|wep|wpa2|wpa3|mixed)\n", optarg);
                         return 1;
                     }
                     break;
@@ -453,7 +453,7 @@ int main(int argc, char *argv[]) {
                 case 'v': cfg.vendor_msg = optarg; break;
                 case 'o':
                     if (parse_oui(optarg, cfg.vendor_oui) < 0) {
-                        fprintf(stderr, "[-] Gecersiz OUI formati (Ornek: AA:BB:CC)\n");
+                        fprintf(stderr, "[-] Invalid OUI format (example: AA:BB:CC)\n");
                         return 1;
                     }
                     break;
@@ -476,7 +476,7 @@ int main(int argc, char *argv[]) {
     if (cfg.ssid_file) {
         int loaded = load_ssids_from_file(cfg.ssid_file, ssids, MAX_BEACONS);
         if (loaded <= 0) {
-            fprintf(stderr, "[-] Dosyadan gecerli SSID yuklenemedi.\n");
+            fprintf(stderr, "[-] No valid SSIDs loaded from file.\n");
             return 1;
         }
         active_count = loaded;
@@ -501,20 +501,20 @@ int main(int argc, char *argv[]) {
     signal(SIGTERM, int_handler);
 
     printf("====================================================================\n");
-    printf("[*] SUPER BEACON v2.0 - 802.11 CERCEVE & IE URETICISI\n");
-    printf("[*] Hedef        : %s\n", cfg.pcap_path ? cfg.pcap_path : cfg.iface);
-    printf("[*] Ag Sayisi    : %d adet (%s)\n", active_count, cfg.ssid_file ? cfg.ssid_file : cfg.prefix);
-    printf("[*] Kanal        : %d | Hiz: %d pkt/sn\n", cfg.channel, cfg.target_pps);
-    printf("[*] Guvenlik     : %s\n", sec_mode_name(cfg.sec_mode));
-    printf("[*] BSSID Modu   : %s\n", cfg.bssid_mode == BSSID_VENDORS ? "Gercek Uretici OUI" : "Lokal Rastgele");
+    printf("[*] SUPER BEACON v2.0 - 802.11 FRAME & IE GENERATOR\n");
+    printf("[*] Target       : %s\n", cfg.pcap_path ? cfg.pcap_path : cfg.iface);
+    printf("[*] Networks     : %d (%s)\n", active_count, cfg.ssid_file ? cfg.ssid_file : cfg.prefix);
+    printf("[*] Channel      : %d | Rate: %d pkt/s\n", cfg.channel, cfg.target_pps);
+    printf("[*] Security     : %s\n", sec_mode_name(cfg.sec_mode));
+    printf("[*] BSSID Mode   : %s\n", cfg.bssid_mode == BSSID_VENDORS ? "Realistic Vendor OUI" : "Locally Administered");
     if (cfg.vendor_msg) {
-        printf("[*] Tag 221 Veri : \"%s\" (OUI: %02X:%02X:%02X, XOR: %s)\n",
+        printf("[*] Tag 221 Data : \"%s\" (OUI: %02X:%02X:%02X, XOR: %s)\n",
                cfg.vendor_msg, cfg.vendor_oui[0], cfg.vendor_oui[1], cfg.vendor_oui[2],
-               cfg.xor_key ? "AKTIF" : "YOK");
+               cfg.xor_key ? "ON" : "OFF");
     }
     printf("====================================================================\n");
 
-    // Offline PCAP uretim modu
+    // Offline PCAP generation mode
     if (cfg.pcap_path) {
         FILE *pcap = open_pcap(cfg.pcap_path);
         if (!pcap) return 1;
@@ -523,15 +523,15 @@ int main(int argc, char *argv[]) {
             write_pcap_pkt(pcap, packets[i], packet_lens[i]);
         }
         fclose(pcap);
-        printf("[+] %d adet IEEE 802.11 cercevesi '%s' dosyasina yazildi.\n", active_count, cfg.pcap_path);
+        printf("[+] Wrote %d IEEE 802.11 frames to '%s'.\n", active_count, cfg.pcap_path);
         return 0;
     }
 
     if (cfg.target_pps > 300) {
-        printf("[!] UYARI: WSL2 USB/IP uzerinde 300+ pkt/sn tuneli zorlayabilir. Onerilen: 50-150.\n");
+        printf("[!] WARNING: Rates above 300 pkt/s may saturate WSL2 USB/IP tunnels. Recommended: 50-150.\n");
     }
 
-    // Kanali ayarla
+    // Set channel
     char cmd[128];
     snprintf(cmd, sizeof(cmd), "iw dev %s set channel %d 2>/dev/null", cfg.iface, cfg.channel);
     int rc = system(cmd);
@@ -539,7 +539,7 @@ int main(int argc, char *argv[]) {
 
     int sock = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL));
     if (sock < 0) {
-        perror("[-] HATA: Raw socket acilamadi (sudo ile calistirin)");
+        perror("[-] Error: failed to open raw socket (run with sudo)");
         return 1;
     }
 
@@ -547,7 +547,7 @@ int main(int argc, char *argv[]) {
     memset(&ifr, 0, sizeof(ifr));
     strncpy(ifr.ifr_name, cfg.iface, IFNAMSIZ - 1);
     if (ioctl(sock, SIOCGIFINDEX, &ifr) < 0) {
-        perror("[-] HATA: Arayuz bulunamadi");
+        perror("[-] Error: interface not found");
         close(sock);
         return 1;
     }
@@ -564,7 +564,7 @@ int main(int argc, char *argv[]) {
     int cycle = 0;
     time_t start_time = time(NULL);
 
-    printf("[+] YAYIN BASLIYOR! Durdurmak icin: Ctrl + C\n\n");
+    printf("[+] Transmission started. Press Ctrl+C to stop.\n\n");
 
     while (keep_running) {
         for (int i = 0; i < active_count && keep_running; i++) {
@@ -574,7 +574,7 @@ int main(int argc, char *argv[]) {
             if (sent < 0) {
                 send_errors++;
                 if (errno == ENODEV || errno == ENETDOWN) {
-                    fprintf(stderr, "\n[-] Arayuz dustu veya USB baglantisi koptu!\n");
+                    fprintf(stderr, "\n[-] Interface went down or USB disconnected.\n");
                     keep_running = 0;
                     break;
                 }
@@ -588,12 +588,12 @@ int main(int argc, char *argv[]) {
         time_t now = time(NULL);
         double elapsed = difftime(now, start_time);
         double pps = (elapsed > 0) ? ((double)total_sent / elapsed) : (double)total_sent;
-        printf("\r[*] Ag: %d | Paket: %lld | Hata: %lld | Tur: %d | Hiz: %.1f pkt/sn   ",
+        printf("\r[*] APs: %d | Sent: %lld | Errors: %lld | Cycles: %d | Rate: %.1f pkt/s   ",
                active_count, total_sent, send_errors, cycle, pps);
         fflush(stdout);
     }
 
-    printf("\n\n[!] Yayin durduruldu. Toplam %lld paket gonderildi (Hata: %lld).\n",
+    printf("\n\n[!] Stopped. Sent %lld frames total (Errors: %lld).\n",
            total_sent, send_errors);
     close(sock);
     return 0;

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Pasif Ağ Trafiği ve TLS SNI / QUIC / HTTP / DNS Analiz Modülü
-Laboratuvar AP (wlan0) üzerinden geçen bağlantıların hedef alan adlarını,
-TLS sürümünü, ALPN bilgisini ve şifresiz HTTP GET/POST verilerini pasif olarak çözümler.
+Passive Network Traffic & TLS SNI / QUIC / HTTP / DNS Inspector
+Passively extracts target domains, TLS version, ALPN, and cleartext HTTP
+GET/POST payloads traversing the Lab AP (wlan0) interface.
 """
 
 import hmac
@@ -67,11 +67,11 @@ def _format_http_body(body_bytes, content_type):
         printable_ratio = sum(1 for b in body_bytes[:200] if 32 <= b <= 126 or b in (9, 10, 13)) / max(1, min(len(body_bytes), 200))
         if printable_ratio >= 0.75:
             return _sanitize_text(body_bytes, max_len=180)
-    return f"<ikili veri: {len(body_bytes)} bayt ({content_type or 'bilinmeyen'})>"
+    return f"<binary data: {len(body_bytes)} bytes ({content_type or 'unknown'})>"
 
 
 def parse_tls_handshake_body(hs):
-    """TLS ClientHello mesaj gövdesinden SNI, TLS sürümü, ALPN ve ECH bilgisini çıkarır."""
+    """Extract SNI, TLS version, ALPN, and ECH from a TLS ClientHello body."""
     if len(hs) < 38 or hs[0] != 0x01:
         return None
 
@@ -174,7 +174,7 @@ def parse_tls_record(payload):
 
 
 def parse_quic_initial(payload):
-    """RFC 9001 QUIC v1 Initial paketindeki CRYPTO çerçevesinden TLS ClientHello/SNI okur."""
+    """Extract TLS ClientHello/SNI from an RFC 9001 QUIC v1 Initial CRYPTO frame."""
     if len(payload) < 20:
         return None
 
@@ -273,7 +273,7 @@ def parse_quic_initial(payload):
 
 
 def parse_http_request(payload):
-    """Şifresiz HTTP isteklerinden Host, URL/Query ve varsa gövdeyi çıkarır."""
+    """Extract Host, URL/query, and optional body from cleartext HTTP requests."""
     if not any(payload.startswith(m) for m in HTTP_METHODS):
         return None
     try:
@@ -390,7 +390,7 @@ def parse_dns_response(payload):
 
 
 class PassiveTrafficInspector:
-    """wlan0 üzerinde pasif TLS SNI / QUIC / HTTP (GET+POST gövde) / DNS analizörü."""
+    """Passive TLS SNI / QUIC / HTTP (GET+POST body) / DNS inspector on wlan0."""
 
     def __init__(self, iface="wlan0", subnet_prefix="192.168.50.", gateway_ip="192.168.50.1",
                  log_path=None, http_log_path=None):
@@ -405,7 +405,7 @@ class PassiveTrafficInspector:
         self.client_domains = {}
         self.client_ua_models = {}
         self.http_captures = []
-        self.pending_http = OrderedDict()  # 4-tuple -> dict (bölünmüş POST gövdelerini birleştirir)
+        self.pending_http = OrderedDict()  # 4-tuple -> dict (reassembles split POST bodies)
         self.live_events = []
         self._stop = threading.Event()
         self._thread = None
@@ -464,8 +464,8 @@ class PassiveTrafficInspector:
 
     def _emit_http_capture(self, client_ip, host, method, target, body_text):
         now = datetime.now().strftime("%H:%M:%S")
-        preview = body_text if body_text else ("(URL parametreli)" if "?" in target else "(gövdesiz)")
-        detail = f"{method} {target[:32]}" + (f" | Veri: {body_text[:45]}" if body_text else "")
+        preview = body_text if body_text else ("(URL query)" if "?" in target else "(no body)")
+        detail = f"{method} {target[:32]}" + (f" | Data: {body_text[:45]}" if body_text else "")
         self._record_visit(client_ip, host, "[bold yellow]HTTP[/bold yellow]", detail)
 
         entry = {
@@ -486,7 +486,7 @@ class PassiveTrafficInspector:
                 with open(self.http_log_path, "a", encoding="utf-8") as f:
                     f.write(f"[{now}] {client_ip} -> http://{host}{target}\n")
                     if body_text:
-                        f.write(f"    GÖVDE: {body_text}\n")
+                        f.write(f"    BODY: {body_text}\n")
             except Exception:
                 pass
 
@@ -502,7 +502,7 @@ class PassiveTrafficInspector:
             self._emit_http_capture(item["client_ip"], item["host"], item["method"], item["target"], body_text)
 
     def process_ip_packet(self, eth_payload):
-        """Ethernet (14B) + IPv4 paketini çözümler."""
+        """Parse an Ethernet (14B) + IPv4 frame."""
         if len(eth_payload) < 34:
             return
         eth_proto = struct.unpack("!H", eth_payload[12:14])[0]
@@ -531,7 +531,7 @@ class PassiveTrafficInspector:
 
             flow_key = (src_ip, src_port, dst_ip, dst_port)
 
-            # Önce bekleyen parçalı HTTP POST gövdesi var mı kontrol et
+            # Reassemble pending split HTTP POST body if present
             completed_item = None
             with self.lock:
                 if flow_key in self.pending_http:

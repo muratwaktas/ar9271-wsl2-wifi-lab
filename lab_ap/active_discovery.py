@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Aktif Ağ Keşfi Modülü (Yalnızca Laboratuvar AP Alt Ağı: 192.168.50.0/24)
-- mDNS / Bonjour (UDP 5353): PTR, SRV, TXT (model, rpMd, md, fn) çözümleme
-- SSDP / UPnP (UDP 1900): M-SEARCH + yerel UPnP XML cihaz bilgisi çekme
-- Aktif Yerel Port & Banner Kontrolü + ICMP Ping (RTT ms)
+Active Network Discovery Module (Scoped to Lab AP Subnet: 192.168.50.0/24)
+- mDNS / Bonjour (UDP 5353): PTR, SRV, TXT (model, rpMd, md, fn) parsing
+- SSDP / UPnP (UDP 1900): M-SEARCH + local UPnP XML device description fetch
+- Active local port/banner check + ICMP Ping (RTT ms)
 """
 
 import re
@@ -49,7 +49,7 @@ FRIENDLY_MDNS_NAMES = {
     "_http._tcp.local": "HTTP",
     "_ssh._tcp.local": "SSH",
     "_smb._tcp.local": "SMB",
-    "_ipp._tcp.local": "Yazıcı (IPP)",
+    "_ipp._tcp.local": "Printer (IPP)",
 }
 
 COMMON_LOCAL_PORTS = [
@@ -117,7 +117,7 @@ def _decode_dns_name(pkt, offset):
 
 
 def parse_mdns_packet(data):
-    """mDNS cevabından hostname, servis adları ve TXT model anahtarlarını çıkarır."""
+    """Extract hostnames, service names, and TXT model keys from an mDNS response."""
     if len(data) < 12:
         return None
     flags, qdcount, ancount, nscount, arcount = struct.unpack("!HHHHH", data[2:12])
@@ -198,7 +198,7 @@ def parse_ssdp_response(text):
 
 
 def fetch_upnp_xml_info(location_url, expected_ip):
-    """Yalnızca bağlı cihazın kendi yerel IP'sindeki UPnP XML açıklamasını okur."""
+    """Fetch UPnP XML description strictly from the connected client's own local IP."""
     if not location_url.startswith(f"http://{expected_ip}:") and not location_url.startswith(f"http://{expected_ip}/"):
         return {}
     try:
@@ -217,7 +217,7 @@ def fetch_upnp_xml_info(location_url, expected_ip):
 
 
 def grab_port_banner(ip, port, default_name, timeout=0.35):
-    """Tek bir yerel TCP portunu kontrol eder ve açık ise hafif servis banner'ı okur."""
+    """Probe a single local TCP port and grab a lightweight service banner if open."""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:
@@ -263,7 +263,7 @@ def measure_ping_rtt(ip):
 
 
 class ActiveDiscoveryManager:
-    """Bağlı AP istemcileri için mDNS, SSDP ve Yerel Port/Servis keşif yöneticisi."""
+    """Active mDNS, SSDP, and local port/service discovery manager for AP clients."""
 
     def __init__(self, gateway_ip="192.168.50.1", subnet_prefix="192.168.50.", log_path=None):
         self.gateway_ip = gateway_ip
@@ -428,7 +428,7 @@ class ActiveDiscoveryManager:
                 continue
 
     def send_active_probes(self, target_ip=None):
-        """mDNS multicast (+ opsiyonel unicast) ve SSDP M-SEARCH sorguları yollar."""
+        """Send mDNS multicast (+ optional unicast) and SSDP M-SEARCH probes."""
         if self._mdns_sock:
             for qname in MDNS_SERVICE_QUERIES:
                 pkt = build_dns_ptr_query(qname)
@@ -456,7 +456,7 @@ class ActiveDiscoveryManager:
                     pass
 
     def scan_client(self, ip):
-        """Tek bir bağlı istemci için aktif mDNS/SSDP sorgusu, RTT ping ve yerel port kontrolü yapar."""
+        """Run active mDNS/SSDP probing, RTT ping, and local port checks for a client."""
         if not ip.startswith(self.subnet_prefix) or ip == self.gateway_ip:
             return
         with self.lock:
@@ -488,7 +488,7 @@ class ActiveDiscoveryManager:
 
         if open_ports:
             p_str = ", ".join(f"{p}({n}{':' + b if b else ''})" for p, n, b in open_ports)
-            self._log_discovery(ip, f"Açık Portlar: {p_str} | Ping: {rtt or '-'}")
+            self._log_discovery(ip, f"Open Ports: {p_str} | Ping: {rtt or '-'}")
 
     def _periodic_worker(self):
         time.sleep(2.0)
